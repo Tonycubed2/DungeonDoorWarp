@@ -45,3 +45,14 @@ It is built with and statically links [CommonLibSSE NG](https://github.com/aland
 The input dispatch hook location (ID 67315 / 68617, +0x7B) is the one used by [IED](https://github.com/SlavicPotato/ied-dev) and [Wheeler](https://github.com/D7ry/wheeler).
 
 Copyright (C) 2026 tonycubed2
+
+<!-- gpl-notice -->
+## License and copyright
+
+Copyright (C) 2026 tonycubed2
+
+Dungeon Door Warp is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details: `LICENSE` in this repository, or https://www.gnu.org/licenses/gpl-3.0.html.
+
+It is built with CommonLibSSE NG, which is licensed under GPL-3.0-or-later WITH the Modding Exception AND the GPL-3.0 Linking Exception (with Corresponding Source), so the plugin is distributed under GPL-3.0. Its complete source code is this repository: https://github.com/Tonycubed2/DungeonDoorWarp
