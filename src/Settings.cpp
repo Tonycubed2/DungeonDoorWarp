@@ -120,6 +120,7 @@ namespace Settings
 			"LocTypeHagravenNest",
 			"LocTypeDragonPriestLair",
 			"LocTypeMine",
+			"LocTypeCemetery",  // (2) Halls of the Dead and their catacombs
 		};
 
 		const auto ini = ReadIni();

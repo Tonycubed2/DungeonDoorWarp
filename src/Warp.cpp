@@ -653,7 +653,11 @@ namespace Warp
 				return false;
 			}
 			if (!cell->IsInteriorCell() || !CellQualifies(cell)) {
-				return false;  // not a dungeon: leave the map alone
+				// (2) not a dungeon: the map keeps the click, but say why nothing happens (version 1 said nothing,
+				// so a click on the Windhelm Hall of the Dead exit just did nothing)
+				logger::info("Door {} clicked, but this cell is not a dungeon (no dungeon keyword on its location)", Describe(door.get()));
+				Notify("Dungeon Door Warp only works in dungeons.");
+				return false;
 			}
 			if (auto* ui = RE::UI::GetSingleton(); ui && ui->IsMenuOpen(RE::MessageBoxMenu::MENU_NAME)) {
 				logger::info("A message box is open over the map; click left alone");
