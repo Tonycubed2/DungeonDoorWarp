@@ -95,7 +95,7 @@ namespace Warp
 
 		// The spot in front of a_door, inside a_door's cell: it is stored on the partner door,
 		// because that is where the game drops you when you come through the partner.
-		bool GetLandingAtDoor(RE::TESObjectREFR* a_door, RE::NiPoint3& a_pos, RE::NiPoint3& a_rot)
+		bool GetLandingAtDoor(RE::TESObjectREFR* a_door, RE::NiPoint3& a_pos, RE::NiPoint3& a_rot, bool a_quiet = false)
 		{
 			auto partner = GetLinkedDoor(a_door);
 			auto* data = GetTeleportData(partner.get());
@@ -104,8 +104,10 @@ namespace Warp
 			}
 			// Sanity check: the landing must be close to the door we clicked
 			if (data->position.GetDistance(a_door->GetPosition()) > 1500.0f) {
-				logger::warn("Door {:08X}: partner's landing spot is {:.0f} units away, ignoring it",
-					a_door->GetFormID(), data->position.GetDistance(a_door->GetPosition()));
+				if (!a_quiet) {
+					logger::warn("Door {:08X}: partner's landing spot is {:.0f} units away, ignoring it",
+						a_door->GetFormID(), data->position.GetDistance(a_door->GetPosition()));
+				}
 				return false;
 			}
 			a_pos = data->position;
@@ -617,6 +619,10 @@ namespace Warp
 
 		bool DoorAllowed(RE::TESObjectREFR* a_door)
 		{
+			// (3) the door you came into this dungeon by, whatever its distance from where the game put you down
+			if (g_entrance.valid && g_entrance.door == a_door->GetFormID()) {
+				return true;
+			}
 			if ((Settings::visitRule & 1) && g_reachedDoors.contains(a_door->GetFormID())) {
 				return true;
 			}
@@ -959,6 +965,33 @@ namespace Warp
 				a_start->GetFormID(), seen.size());
 		}
 
+		// (3) Came through a door: that door counts as reached. Walking up to it (DoorReachRadius) is not enough, because
+		// the game can put you down farther away than that: 687 units for the way out of Lost Knife Cave.
+		void MarkArrivalDoor(RE::TESObjectCELL* a_cell)
+		{
+			auto*                   player = RE::PlayerCharacter::GetSingleton();
+			const auto              playerPos = player->GetPosition();
+			const RE::TESObjectREFR* best = nullptr;
+			float                   bestDist = 400.0f;  // from the spot where that door puts you down
+			for (auto* door : CollectLoadDoors(a_cell)) {
+				auto  partner = GetLinkedDoor(door);
+				auto* otherSide = partner ? partner->GetParentCell() : nullptr;
+				const bool leadsBack = g_lastInterior ? (otherSide && otherSide->GetFormID() == g_lastCell) : (!otherSide || !otherSide->IsInteriorCell());
+				RE::NiPoint3 pos;
+				RE::NiPoint3 rot;
+				if (!leadsBack || !GetLandingAtDoor(door, pos, rot)) {
+					continue;
+				}
+				if (const float dist = pos.GetDistance(playerPos); dist < bestDist) {
+					bestDist = dist;
+					best = door;
+				}
+			}
+			if (best && g_reachedDoors.insert(best->GetFormID()).second && Settings::debugLog) {
+				logger::info("Reached door {:08X} (came in through it)", best->GetFormID());
+			}
+		}
+
 		void OnCellChanged(RE::TESObjectCELL* a_cell)
 		{
 			const bool firstAfterLoad = !g_haveLastCell;
@@ -982,6 +1015,10 @@ namespace Warp
 					FindEntranceBySearch(a_cell);
 				}
 				return;
+			}
+
+			if (qualifies) {
+				MarkArrivalDoor(a_cell);
 			}
 
 			const bool cameFromOutside = !g_lastInterior;
@@ -1046,7 +1083,14 @@ namespace Warp
 					continue;
 				}
 				auto* door = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
-				if (door && door->GetPosition().GetSquaredDistance(playerPos) <= radius2) {
+				if (!door) {
+					continue;
+				}
+				// (3) near the door, or near the spot in front of it where the game puts you down
+				RE::NiPoint3 landing;
+				RE::NiPoint3 rot;
+				if (door->GetPosition().GetSquaredDistance(playerPos) <= radius2 ||
+					(GetLandingAtDoor(door, landing, rot, true) && landing.GetSquaredDistance(playerPos) <= radius2)) {
 					g_reachedDoors.insert(id);
 					if (Settings::debugLog) {
 						logger::info("Reached door {}", Describe(door));

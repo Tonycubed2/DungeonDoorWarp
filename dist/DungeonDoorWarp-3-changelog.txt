@@ -1,0 +1,3 @@
+Fixed "You haven't been to that door yet" on the door you came in by. In some dungeons (Lost Knife Cave, for example) the game puts you down farther from the exit than the distance that counted as reached, so the way out could not be clicked on the map.
+Every door you come in through now counts as visited, and so does the spot in front of a door where the game puts you down.
+The entrance door of the dungeon you are in is always allowed, also in saves made with older versions.

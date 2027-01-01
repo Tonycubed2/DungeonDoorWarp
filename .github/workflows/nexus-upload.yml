@@ -1,135 +1,203 @@
 name: Upload to Nexus Mods
 
-# Manual release: Actions tab -> "Upload to Nexus Mods" -> Run workflow.
-# Nothing is built here: it uploads release/DungeonDoorWarp.zip, the DLL Tony built on his PC
-# (Data\SKSE\Plugins\DungeonDoorWarp.dll + .pdb + .ini), pushed together with the source it was built from. Posts the changelog, then uploads the zip as a new version of the main file.
+# Runs by itself on a push to main that adds or changes a release zip or the VERSION file: the version is read from
+# VERSION, the zip is dist/DungeonDoorWarp-<version>.zip (built on Tony's PC, nothing is built here), and the changelog is
+# dist/DungeonDoorWarp-<version>-changelog.txt (one line per entry). Skipped when release v<version> already exists.
+# Manual fallback: Actions tab -> "Upload to Nexus Mods" -> Run workflow.
 #
 # Needs, in the "nexus" environment (Settings -> Environments -> nexus):
 #   secret   NEXUSMODS_API_KEY  - personal API key from nexusmods.com/settings/api-keys
-# File ID 8196138 and Unique Mod ID 7318624468451 (Nexus mod 196067) are the defaults below (Files tab -> Advanced -> API).
+#   variable NEXUSMODS_FILE_ID  - optional; default 8196138 (main file "Dungeon Door Warp", mod 196067)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "dist/DungeonDoorWarp-*.zip"
+      - "VERSION"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version shown on Nexus (e.g. 1.0.5)"
-        required: true
-      zip:
-        description: "Path of the zip in this repository"
-        required: false
-        default: "release/DungeonDoorWarp.zip"
-      changelog:
-        description: "Changelog text (optional, plain text; use ' | ' to separate lines)"
+        description: "Version (e.g. 3): uploads dist/DungeonDoorWarp-<version>.zip; empty = the VERSION file"
         required: false
         default: ""
-      description:
-        description: "File description on the Files tab (optional; default: the changelog, cut to 250 characters)"
-        required: false
-        default: ""
-      file_id:
-        description: "Nexus File ID of the main file (Files tab -> Advanced -> API -> File ID)"
-        required: false
-        default: "8196138"
-      mod_id:
-        description: "Nexus Unique Mod ID (same dialog), so the changelog is attached"
-        required: false
-        default: "7318624468451"
-      display_name:
-        description: "File name shown on Nexus"
-        required: false
-        default: "Dungeon Door Warp"
-      mod_manager:
-        description: "Allow mod manager downloads (false = manual download only)"
-        required: false
-        default: "true"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   upload:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     environment: nexus
     steps:
-      - name: Check settings
-        env:
-          HAS_KEY: ${{ secrets.NEXUSMODS_API_KEY != '' }}
-          FILE_ID: ${{ inputs.file_id }}
-          MOD_ID: ${{ inputs.mod_id }}
-        run: |
-          if [ "$HAS_KEY" != "true" ]; then echo "::error::Secret NEXUSMODS_API_KEY is missing in the nexus environment"; exit 1; fi
-          if [ -z "$FILE_ID" ]; then echo "::error::No File ID"; exit 1; fi
-          if [ -z "$MOD_ID" ]; then echo "::error::No Unique Mod ID"; exit 1; fi
-
       - name: Check out main
         uses: actions/checkout@v4
         with:
           ref: main
 
-      - name: Check the zip
+      - name: Version, changelog and settings
+        id: in
+        shell: bash
         env:
-          ZIP: ${{ inputs.zip }}
+          GH_TOKEN: ${{ github.token }}
+          IN_VERSION: ${{ inputs.version }}
+          HAS_KEY: ${{ secrets.NEXUSMODS_API_KEY != '' }}
         run: |
-          if [ ! -f "$ZIP" ]; then echo "::error::$ZIP is not in the repository"; exit 1; fi
-          unzip -l "$ZIP"
+          version="$IN_VERSION"
+          if [ -z "$version" ]; then version="$(tr -d ' \r\n' < VERSION)"; fi
+          if [ -z "$version" ]; then echo "::error::No version (VERSION file is empty)"; exit 1; fi
+          log="dist/DungeonDoorWarp-$version-changelog.txt"
+          text=""; if [ -f "$log" ]; then text="$(tr -d '\r' < "$log")"; fi
+          skip=false
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::Secret NEXUSMODS_API_KEY is not set in the nexus environment - not uploading"; skip=true
+          elif [ -z "$IN_VERSION" ] && gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already released - nothing to do"; skip=true
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          { echo "text<<CHANGELOG_EOF"; printf '%s\n' "$text"; echo "CHANGELOG_EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Make sure the zip is there and complete
+        if: steps.in.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.in.outputs.version }}
+        run: |
+          zip="dist/DungeonDoorWarp-$VERSION.zip"
+          if [ ! -f "$zip" ]; then echo "::error::$zip is not in the repository"; exit 1; fi
+          unzip -l "$zip"
           for f in Data/SKSE/Plugins/DungeonDoorWarp.dll Data/SKSE/Plugins/DungeonDoorWarp.ini; do
-            unzip -l "$ZIP" | grep -q " $f\$" || { echo "::error::$f is missing from $ZIP - not uploading"; exit 1; }
+            if ! unzip -l "$zip" "$f" > /dev/null; then echo "::error::MISSING $f in $zip - not uploading"; exit 1; fi
           done
-          cp "$ZIP" DungeonDoorWarp.zip
+          cp "$zip" DungeonDoorWarp.zip
 
-      - name: Format changelog
-        id: log
-        if: ${{ inputs.changelog != '' }}
-        env:
-          TEXT: ${{ inputs.changelog }}
-        run: |
-          {
-            echo "text<<CHANGELOG_EOF"
-            printf '%s\n' "$TEXT" | sed 's/ | /\n/g'
-            echo "CHANGELOG_EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      # The file's own description on the Files tab (Nexus keeps it short): what changed in this version.
-      - name: File description
-        id: desc
-        env:
-          TEXT: ${{ inputs.description || inputs.changelog }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          d="$(printf '%s' "$TEXT" | sed 's/ | /; /g')"
-          case "$d" in [Vv]ersion*) ;; *) d="Version $VERSION: $d" ;; esac  # no "Version x: Version x:"
-          if [ ${#d} -gt 250 ]; then d="${d:0:246}..."; fi
-          echo "text=$d" >> "$GITHUB_OUTPUT"
-
-      # The changelog is posted BEFORE the file: an entry added through the API only shows on the
-      # Changelogs tab once Nexus rebuilds the page, and the upload is what makes it rebuild.
-      - name: Post changelog
-        if: ${{ inputs.changelog != '' }}
+      - name: Find the main file on Nexus
+        id: ids
+        if: steps.in.outputs.skip != 'true'
+        shell: bash
         env:
           KEY: ${{ secrets.NEXUSMODS_API_KEY }}
-          MOD_ID: ${{ inputs.mod_id }}
-          VERSION: ${{ inputs.version }}
-          TEXT: ${{ steps.log.outputs.text }}
+          FILE_ID: ${{ vars.NEXUSMODS_FILE_ID || '8196138' }}
+          NAME: Dungeon Door Warp
         run: |
-          body=$(jq -n --arg v "$VERSION" --arg c "$TEXT" '{version: $v, changelog: $c}')
-          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST \
-            -H "apikey: $KEY" -H "Content-Type: application/json" -H "User-Agent: DungeonDoorWarp-release" \
-            --data "$body" "https://api.nexusmods.com/v3/mods/$MOD_ID/changelogs")
-          echo "HTTP $code"
-          cat resp.json; echo
-          if [ "$code" != "201" ]; then echo "::error::Nexus refused the changelog (HTTP $code): $(head -c 300 resp.json)"; exit 1; fi
+          get() {
+            code=$(curl -sS -o "$2" -w '%{http_code}' -H "apikey: $KEY" -H "User-Agent: DungeonDoorWarp-release" "https://api.nexusmods.com/v3$1")
+            if [ "$code" != "200" ]; then echo "::error::GET $1 -> HTTP $code: $(head -c 300 "$2")"; exit 1; fi
+          }
+          get /games/skyrimspecialedition/mods/196067 mod.json
+          mod=$(jq -r '.data.id' mod.json)
+          if [ -z "$FILE_ID" ]; then
+            get "/mods/$mod/files" files.json
+            jq -r '.data.mod_files[] | "\(.id)  \(.name)  active: \(.is_active)"' files.json
+            FILE_ID=$(jq -r --arg n "$NAME" '[.data.mod_files[] | select(.is_active and ((.name | ascii_downcase | gsub("[ _]+"; " ")) == ($n | ascii_downcase))) | .id] | if length == 1 then .[0] else "" end' files.json)
+            if [ -z "$FILE_ID" ]; then echo "::error::Not exactly one active file named '$NAME'. Set the variable NEXUSMODS_FILE_ID in the nexus environment. Nothing uploaded."; exit 1; fi
+          fi
+          echo "mod=$mod" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE_ID" >> "$GITHUB_OUTPUT"
+
+      # Before the upload: an entry added through the API only shows on the Changelogs tab once Nexus rebuilds the page,
+      # and the upload is what makes it rebuild. (The upload action posts its changelog after the upload.)
+      - name: Post changelog
+        if: steps.in.outputs.skip != 'true'
+        env:
+          KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          MOD_ID: ${{ steps.ids.outputs.mod }}
+          VERSION: ${{ steps.in.outputs.version }}
+          TEXT: ${{ steps.in.outputs.text }}
+        shell: python3 {0}
+        run: |
+          import html, json, os, re, sys, time, urllib.error, urllib.request
+          mod, ver, text = os.environ["MOD_ID"].strip(), os.environ["VERSION"].strip(), os.environ["TEXT"].replace("\r", "")
+          # only this version's part when the text holds the whole history
+          parts = re.split(r"(?im)^(?=(?:version|v) ?\d[\w.]*(?: *:? *$| *:? *[(-]))", text)
+          if len(parts) > 2:
+              text = next((p for p in parts if re.match(r"(?i)(?:version|v) ?" + re.escape(ver) + r"(?![\w.])", p)), text)
+          text = text.strip()
+          if not text:
+              print("::notice::No changelog text for version " + ver); sys.exit(0)
+          def call(url, body=None):
+              r = urllib.request.Request("https://api.nexusmods.com" + url, data=json.dumps(body).encode() if body else None,
+                  headers={"apikey": os.environ["KEY"], "Content-Type": "application/json", "User-Agent": "tonycubed2-release"})
+              try:
+                  with urllib.request.urlopen(r, timeout=60) as a: return a.status, a.read().decode()
+              except urllib.error.HTTPError as e: return e.code, e.read().decode(errors="replace")
+          def norm(s): return re.sub(r"\s+", " ", html.unescape(s)).strip()
+          def there():
+              game = {110: "skyrim", 130: "newvegas", 1151: "fallout4", 1704: "skyrimspecialedition", 4187: "starfield"}[int(mod) >> 32]
+              code, a = call("/v1/games/%s/mods/%d/changelogs.json" % (game, int(mod) & 0xFFFFFFFF))
+              if code != 200: print("Reading the changelogs: HTTP %s %s" % (code, a[:200])); return None
+              a = json.loads(a) or {}
+              have = {norm(x) for x in a.get(ver, [])} if isinstance(a, dict) else set()
+              return all(norm(x) in have for x in text.split("\n") if norm(x))
+          if there():
+              print("::notice::Nexus already has this changelog for version " + ver + ": not posted again"); sys.exit(0)
+          code, a = call("/v3/mods/%s/changelogs" % mod, {"version": ver, "changelog": text})
+          print("HTTP", code, a[:500])
+          if code != 201:
+              print("::error::Nexus refused the changelog (HTTP %s): %s. Nothing was uploaded." % (code, a[:300].replace("\n", " "))); sys.exit(1)
 
       - name: Upload to Nexus Mods
+        if: steps.in.outputs.skip != 'true'
         uses: Nexus-Mods/upload-action@main
         with:
           api_key: ${{ secrets.NEXUSMODS_API_KEY }}
-          file_id: ${{ inputs.file_id }}
+          file_id: ${{ steps.ids.outputs.file }}
           filename: DungeonDoorWarp.zip
-          display_name: ${{ inputs.display_name }}
-          description: ${{ steps.desc.outputs.text }}
-          version: ${{ inputs.version }}
-          mod_id: ${{ inputs.mod_id }}
-          category: main
-          allow_mod_manager_download: ${{ inputs.mod_manager }}
-          primary_mod_manager_download: false
+          display_name: Dungeon Door Warp
+          version: ${{ steps.in.outputs.version }}
+          mod_id: ${{ steps.ids.outputs.mod }}
+          allow_mod_manager_download: "true"
           update_mod_version: true
+
+      - name: Create the GitHub release
+        if: steps.in.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.in.outputs.version }}
+          NOTES: ${{ steps.in.outputs.text }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists, leaving it as it is"
+          else
+            printf '%s\n' "${NOTES:-Dungeon Door Warp $VERSION}" > notes.txt
+            gh release create "$tag" "dist/DungeonDoorWarp-$VERSION.zip" --target "$GITHUB_SHA" --title "Dungeon Door Warp $VERSION" --notes-file notes.txt
+          fi
+
+      - name: Check the changelog on Nexus
+        if: steps.in.outputs.skip != 'true'
+        env:
+          KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          MOD_ID: ${{ steps.ids.outputs.mod }}
+          VERSION: ${{ steps.in.outputs.version }}
+          TEXT: ${{ steps.in.outputs.text }}
+        shell: python3 {0}
+        run: |
+          import html, json, os, re, sys, time, urllib.error, urllib.request
+          mod, ver, text = os.environ["MOD_ID"].strip(), os.environ["VERSION"].strip(), os.environ["TEXT"].replace("\r", "")
+          # only this version's part when the text holds the whole history
+          parts = re.split(r"(?im)^(?=(?:version|v) ?\d[\w.]*(?: *:? *$| *:? *[(-]))", text)
+          if len(parts) > 2:
+              text = next((p for p in parts if re.match(r"(?i)(?:version|v) ?" + re.escape(ver) + r"(?![\w.])", p)), text)
+          text = text.strip()
+          if not text:
+              print("::notice::No changelog text for version " + ver); sys.exit(0)
+          def call(url, body=None):
+              r = urllib.request.Request("https://api.nexusmods.com" + url, data=json.dumps(body).encode() if body else None,
+                  headers={"apikey": os.environ["KEY"], "Content-Type": "application/json", "User-Agent": "tonycubed2-release"})
+              try:
+                  with urllib.request.urlopen(r, timeout=60) as a: return a.status, a.read().decode()
+              except urllib.error.HTTPError as e: return e.code, e.read().decode(errors="replace")
+          def norm(s): return re.sub(r"\s+", " ", html.unescape(s)).strip()
+          def there():
+              game = {110: "skyrim", 130: "newvegas", 1151: "fallout4", 1704: "skyrimspecialedition", 4187: "starfield"}[int(mod) >> 32]
+              code, a = call("/v1/games/%s/mods/%d/changelogs.json" % (game, int(mod) & 0xFFFFFFFF))
+              if code != 200: print("Reading the changelogs: HTTP %s %s" % (code, a[:200])); return None
+              a = json.loads(a) or {}
+              have = {norm(x) for x in a.get(ver, [])} if isinstance(a, dict) else set()
+              return all(norm(x) in have for x in text.split("\n") if norm(x))
+          for i in range(9):
+              if there():
+                  print("::notice::Changelog for version " + ver + " is on Nexus"); sys.exit(0)
+              time.sleep(10)
+          print("::error::The file is uploaded, but Nexus does not show the changelog for version " + ver + ". Add it by hand on the mod page (do not run this again)."); sys.exit(1)

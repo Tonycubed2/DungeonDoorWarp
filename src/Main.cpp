@@ -1,4 +1,5 @@
-// Dungeon Door Warp 2
+// Dungeon Door Warp 3
+// 3: the door you came in by always counts as reached (Lost Knife Cave: the game puts you down 687 units from the exit, farther than the 600 that counted, so its exit could not be clicked).
 // 2: Halls of the Dead count as dungeons (keyword LocTypeCemetery: the Windhelm Hall of the Dead exit could not be clicked), and a door click outside a dungeon now says why nothing happens.
 // Built against CommonLibSSE-NG 6.7.0 for Skyrim AE 1.6.1170 and 1.7.99.
 //
@@ -9,7 +10,7 @@
 #include "Warp.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 2, 0, 0, 0 },
+	.Version = REL::Version{ 3, 0, 0, 0 },
 	.Name = "DungeonDoorWarp"sv,
 	.Author = "tonycubed2"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -40,7 +41,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 
-	logger::info("DungeonDoorWarp 2 loading; game runtime {}", REL::Module::get().version().string());
+	logger::info("DungeonDoorWarp 3 loading; game runtime {}", REL::Module::get().version().string());
 
 	Settings::Load();
 	Warp::InstallHooks();

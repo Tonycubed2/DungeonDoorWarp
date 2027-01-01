@@ -32,6 +32,7 @@ Output: `build\Release\DungeonDoorWarp.dll` and `.pdb`.
 
 ## Changes
 
+- **3:** the door you came into a dungeon by always counts as reached. The game can put you down farther from a door than the distance that counted (687 units at the exit of Lost Knife Cave, against 600), so its exit could not be clicked on the map.
 - **1.0.5:** built with CommonLibSSE-NG 16.2.0. With 6.7.0, `TESObjectREFR::GetWorldspace()` on a reference with
   no parent cell called vtable slot 0x98 (`SetParentCell`, with a garbage argument) instead of 0x97
   (`GetSaveParentCell`), on SE and AE: checked against SkyrimSE.exe 1.5.97 and 1.6.1170 and the built DLL.
